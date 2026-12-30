@@ -79,6 +79,14 @@ button.fila{width:100%;text-align:left}
 #toast{position:fixed;top:calc(68px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--tinta);color:#fff;padding:12px 18px;border-radius:10px;z-index:30;width:max-content;max-width:90vw;box-shadow:0 4px 18px #0005}
 .vacio{text-align:center;padding:36px 12px;color:var(--gris)}
 .aviso{background:var(--fosfo);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:14.5px}
+.ped{border-left:8px solid var(--linea)}.ped h3{margin:0;font-size:17px;overflow-wrap:anywhere}
+.est{background:var(--fondo);border-radius:5px;padding:2px 8px;font-size:13px;font-weight:700;white-space:nowrap}
+.ped.imp{border-color:var(--fosfo)}.ped.lis{border-color:var(--verde)}
+.acc{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.acc .btn{flex:1;min-width:130px}
+.num{background:var(--rojo);color:#fff;border-radius:9px;padding:0 6px;font-size:12px;font-weight:800;margin-left:3px}
+.art{background:var(--fondo);border-radius:10px;padding:10px;margin-top:8px}.art .in{margin-top:6px}
+.tri{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.niv{display:flex;gap:5px;margin:6px 0}.niv button{flex:1;border:1px solid #aab0bd;border-radius:8px;min-height:44px;font-size:13.5px;padding:2px}.niv .on{background:var(--tinta);color:#fff;font-weight:700}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -116,9 +124,10 @@ const leer=k=>new Promise((ok,no)=>{const r=idb.transaction('kv').objectStore('k
 const kv=(k,v)=>tx(['kv'],t=>t.objectStore('kv').put(v,k));
 
 /* ---------- estado ---------- */
-let cfg={nombre:'',conexion:'',negocio:'B3DVault',catalogo:'',gracias:'¡Gracias por tu compra!',auto:true,business:true,demo:false,seq:0,seqDia:'',ultima:''};
+let cfg={nombre:'',conexion:'',negocio:'B3DVault',catalogo:'',gracias:'¡Gracias por tu compra!',auto:true,business:true,demo:false,otro:false,srv:0,pseq:0,pseqDia:'',seq:0,seqDia:'',ultima:''};
 let base=[],clientes=[],remotas=[],ventas=[],ops=[],fotos={},urls={};
 let prods=[],tab='vender',busca='',cat='',cuenta=[],desc='',pago='Efectivo',recibido='',novedad='',enviados={},sincronizando=false;
+let pbase=[],fbase=[],pedidos=[],fils=[],verPed='Activos',ed=null,filEd=null;
 
 /* Lo que se ve = lo último de la hoja + los cambios de este celular que faltan por mandar. */
 function calcular(){
@@ -132,7 +141,31 @@ function calcular(){
   }
   prods=[...m.values()].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es')||a.color.localeCompare(b.color,'es'));
 }
-async function recargarOps(){ops=await todo('ops');calcular()}
+function calcularTaller(){
+  const m=new Map(pbase.map(p=>[p.uid,{...p,pagos:[...p.pagos]}])),f=new Map(fbase.map(x=>[x.id,{...x}]));
+  for(const o of ops){const p=m.get(o.uid);
+    if(o.tipo==='pedido'){const a=m.get(o.p.uid);m.set(o.p.uid,a?{...a,...o.p,estado:a.estado}:{celular:cfg.nombre,aviso:'',pagos:[],...o.p})}
+    else if(o.tipo==='estado'&&p)p.estado=o.estado;
+    else if(o.tipo==='aviso'&&p)p.aviso=o.estado;
+    else if(o.tipo==='pago'&&p){if(!p.pagos.some(g=>g.uid===o.g.uid))p.pagos.push({celular:cfg.nombre,...o.g})}
+    else if(o.tipo==='pagoAnular'&&p)p.pagos=p.pagos.map(g=>g.uid===o.gid?{...g,anulado:true}:g);
+    else if(o.tipo==='filamento'){const a=f.get(o.f.id);if(o.f.activo===false)f.delete(o.f.id);else f.set(o.f.id,a?{...a,...o.f,nuevos:a.nuevos,abiertos:a.abiertos}:{...o.f})}
+    else if(o.tipo==='filCambio'&&f.has(o.fid)){const x=f.get(o.fid);if(o.delta)x.nuevos=Math.max(0,x.nuevos+o.delta);if(o.abiertos)x.abiertos=o.abiertos}
+  }
+  pedidos=[...m.values()];
+  fils=[...f.values()].sort((a,b)=>a.color.localeCompare(b.color,'es')||a.tono.localeCompare(b.tono,'es')||a.marca.localeCompare(b.marca,'es'));
+}
+/* Ventas de los dos celulares: las de aquí, lo último de la hoja y lo que falta por mandar. */
+function todas(){
+  const m=new Map(ventas.map(v=>[v.uid,{...v,celular:cfg.nombre}]));
+  remotas.forEach(v=>m.set(v.uid,{...m.get(v.uid),...v}));
+  for(const o of ops){const v=m.get(o.uid);if(!v)continue;
+    if(o.tipo==='cancelacion')v.cancelada=true;
+    else if(o.tipo==='cliente'){v.cliente={tel:o.tel,nombre:o.nombre,acepta:o.acepta};if(o.ticket)v.ticket=o.ticket}
+    else if(o.tipo==='ticket')v.ticket=o.estado}
+  return[...m.values()].sort((a,b)=>b.fecha.localeCompare(a.fecha));
+}
+async function recargarOps(){ops=await todo('ops');calcular();calcularTaller()}
 async function encolar(lista,extra){
   await tx(['ops','ventas','kv','fotos'],t=>{lista.forEach(o=>t.objectStore('ops').add({id:uid(),...o}));extra&&extra(t)});
   await recargarOps();
@@ -160,13 +193,15 @@ function totales(){
 const guardaCuenta=()=>kv('cuenta',cuenta).catch(()=>{});
 
 /* ---------- pantallas ---------- */
-const TABS={vender:'Vender',ventas:'Ventas',productos:'Productos',clientes:'Clientes',ajustes:'Ajustes'};
+const TABS={vender:'Vender',ventas:'Ventas',pedidos:'Pedidos',filamento:'Filamento',mas:'Más',productos:'Productos',clientes:'Clientes',ajustes:'Ajustes'};
+const NAV=['vender','ventas','pedidos','filamento','mas'];
 function pinta(){
   $('#tit').textContent=TABS[tab];
-  $('#nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-a="tab" data-v="${k}" class="${k===tab?'on':''}" ${k===tab?'aria-current="page"':''}>${v}</button>`).join('');
+  const act=NAV.includes(tab)?tab:'mas',ntk=ticketsPend().length,av={ventas:ntk,pedidos:avisosPend().length,filamento:fils.filter(alerta).length};
+  $('#nav').innerHTML=NAV.map(k=>`<button data-a="tab" data-v="${k}" class="${k===act?'on':''}" ${k===act?'aria-current="page"':''}>${TABS[k]}${av[k]?`<span class="num">${av[k]}</span>`:''}</button>`).join('');
   const b=$('#bsync');b.classList.toggle('pend',ops.length>0&&!sincronizando);b.textContent=sincronizando?'Sincronizando…':ops.length?`Sincronizar (${ops.length})`:'Sincronizar';
   $('#m').innerHTML=(cfg.demo?'<div class="aviso">Modo de prueba. Estas ventas y productos de ejemplo se borran al conectar tu hoja.</div>':'')+P[tab]();
-  $('#pie').innerHTML=tab==='vender'?pieVender():tab==='productos'?'<button class="btn f cobrar" style="justify-content:center" data-a="editar" data-v="">Agregar producto</button>':'';
+  $('#pie').innerHTML=tab==='vender'?pieVender():tab==='productos'?'<button class="btn f cobrar" style="justify-content:center" data-a="editar" data-v="">Agregar producto</button>':tab==='pedidos'?'<button class="btn f cobrar" style="justify-content:center" data-a="pedEdita" data-v="">Nuevo pedido</button>':tab==='filamento'?'<button class="btn f cobrar" style="justify-content:center" data-a="filEdita" data-v="">Agregar filamento</button>':'';
   if($('#lista'))lista();
 }
 function pieVender(){const t=totales();return`<button class="btn l" data-a="libre">+ Otro artículo</button>${t.piezas?`<button class="btn f cobrar" data-a="cuenta"><span>Cobrar ${t.piezas}</span><span>${$$(t.total)}</span></button>`:''}`}
@@ -177,23 +212,36 @@ vender(){
   const c=cats();
   return`<input class="in" id="busca" type="search" placeholder="Buscar producto o color" aria-label="Buscar" value="${esc(busca)}">${c.length?`<div class="chips"><button class="chip ${cat?'':'on'}" data-a="cat" data-v="">Todo</button>${c.map(x=>`<button class="chip ${x===cat?'on':''}" data-a="cat" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`:'<div style="height:10px"></div>'}<div class="grid" id="lista"></div>`},
 ventas(){
-  const hoy=dia(Date.now()),m=new Map();
-  remotas.forEach(v=>m.set(v.uid,v));ventas.forEach(v=>m.set(v.uid,{...v,celular:cfg.nombre}));
-  const h=[...m.values()].filter(v=>dia(v.fecha)===hoy&&!v.cancelada),s=f=>h.filter(f).reduce((a,v)=>a+v.total,0);
-  const cels=[...new Set(h.map(v=>v.celular))];
-  const mias=[...ventas].sort((a,b)=>b.fecha.localeCompare(a.fecha)).slice(0,150);
-  return`<div class="card"><h2>Corte de hoy</h2><div class="tot T"><span>${h.length} ${h.length===1?'venta':'ventas'}</span><span>${$$(s(()=>1))}</span></div>
-  ${['Efectivo','Transferencia','Tarjeta'].map(p=>`<div class="tot"><span>${p}</span><span>${$$(s(v=>v.pago===p))}</span></div>`).join('')}
-  ${cels.length>1?'<hr>'+cels.map(c=>`<div class="tot"><span>${esc(c)}</span><span>${$$(s(v=>v.celular===c))}</span></div>`).join(''):''}
+  const hoy=dia(Date.now()),T=todas(),h=T.filter(v=>dia(v.fecha)===hoy&&!v.cancelada);
+  const g=pedidos.flatMap(p=>p.pagos).filter(x=>!x.anulado&&dia(x.fecha)===hoy);
+  const suma=(f)=>h.filter(f).reduce((a,v)=>a+v.total,0)+g.filter(f).reduce((a,x)=>a+x.monto,0);
+  const cels=[...new Set([...h,...g].map(v=>v.celular))];
+  return`${porEnviar()}<div class="card"><h2>Corte de hoy</h2><div class="tot T"><span>Cobrado</span><span>${$$(suma(()=>1))}</span></div>
+  ${['Efectivo','Transferencia','Tarjeta'].map(p=>`<div class="tot"><span>${p}</span><span>${$$(suma(v=>v.pago===p))}</span></div>`).join('')}<hr>
+  <div class="tot"><span>${h.length} ${h.length===1?'venta':'ventas'}</span><span>${$$(h.reduce((a,v)=>a+v.total,0))}</span></div>
+  ${g.length?`<div class="tot"><span>Pagos de pedidos</span><span>${$$(g.reduce((a,x)=>a+x.monto,0))}</span></div>`:''}
+  ${cels.length>1?'<hr>'+cels.map(c=>`<div class="tot"><span>${esc(c)}</span><span>${$$(suma(v=>v.celular===c))}</span></div>`).join(''):''}
   <div class="tot peq"><span>Descuentos dados</span><span>${$$(h.reduce((a,v)=>a+v.descuento,0))}</span></div>
-  <p class="peq" style="margin:8px 0 0">Lo de otros celulares aparece cuando ambos sincronizan.</p></div>
-  <div class="card"><h2>Ventas de este celular</h2>${mias.map(v=>`<button class="fila" data-a="venta" data-v="${v.uid}"><span class="g"><b>${esc(v.folio)}</b> ${v.cancelada?'<span class="mal">Cancelada</span>':''}<br><span class="peq">${new Date(v.fecha).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, ${esc(v.pago)}${v.cliente?', '+esc(v.cliente.nombre||v.cliente.tel):''}</span></span><b>${$$(v.total)}</b></button>`).join('')||'<p class="peq">Aún no hay ventas.</p>'}</div>`},
+  <p class="peq" style="margin:8px 0 0">Lo del otro celular aparece cuando ambos sincronizan.</p></div>
+  <div class="card"><h2>Tickets</h2>${T.slice(0,200).map(v=>`<button class="fila" data-a="venta" data-v="${esc(v.uid)}"><span class="g"><b>${esc(v.folio)}</b> ${v.cancelada?'<span class="mal">Cancelada</span>':v.ticket==='Pendiente'?'<span class="combo">Por enviar</span>':''}<br><span class="peq">${new Date(v.fecha).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, ${esc(v.pago)}, ${esc(v.celular)}${v.cliente?'<br>'+esc(v.cliente.nombre||v.cliente.tel):''}</span></span><b>${$$(v.total)}</b></button>`).join('')||'<p class="peq">Aún no hay ventas.</p>'}</div>`},
+mas(){return`<div class="card">${[['productos','Productos','Precios, fotos, combos y existencias'],['clientes','Clientes','Tu cartera y mensajes de novedades'],['ajustes','Ajustes','Conexión, ticket y WhatsApp']].map(([k,t,d])=>`<button class="fila" data-a="tab" data-v="${k}" style="min-height:64px"><span class="g"><b>${t}</b><br><span class="peq">${d}</span></span><span aria-hidden="true">›</span></button>`).join('')}</div>`},
+pedidos(){
+  const G={Activos:p=>!/^(Entregado|Cancelado)$/.test(p.estado),Cotizado:0,'Por imprimir':0,'En impresión':0,Listo:0,Terminados:p=>/^(Entregado|Cancelado)$/.test(p.estado)};
+  const f=k=>G[k]||(p=>p.estado===k),L=pedidos.filter(f(verPed)).sort((a,b)=>verPed==='Terminados'?b.fecha.localeCompare(a.fecha):(a.fechaEntrega||'9').localeCompare(b.fechaEntrega||'9')||a.fecha.localeCompare(b.fecha));
+  const cola=pedidos.filter(p=>p.estado==='Por imprimir'),hs=r2(cola.reduce((a,p)=>a+(p.horas||0),0)),deben=r2(pedidos.filter(G.Activos).reduce((a,p)=>a+Math.max(0,saldo(p)),0));
+  return`${porEnviar()}<div class="chips" style="padding-top:0">${Object.keys(G).map(k=>{const n=pedidos.filter(f(k)).length;return`<button class="chip ${k===verPed?'on':''}" data-a="verPed" data-v="${k}">${k}${k==='Terminados'?'':' '+n}</button>`}).join('')}</div>
+  ${cola.length||deben?`<p class="peq" style="margin:0 2px 10px">${cola.length} por imprimir${hs?`, ${hs} h de impresión`:''}. Por cobrar: <b>${$$(deben)}</b></p>`:''}
+  ${L.map(tarjeta).join('')||'<div class="vacio">No hay pedidos aquí.</div>'}`},
+filamento(){
+  const al=fils.filter(alerta),g=new Map();fils.forEach(f=>{const k=sinAc(f.color);g.has(k)?g.get(k).push(f):g.set(k,[f])});
+  return`${al.length?`<div class="card" style="border-left:8px solid var(--rojo)"><h2>Hay que comprar</h2>${al.map(f=>`<div>${punto(f.color)}<b>${esc(nomFil(f))}</b>: ${esc(alerta(f))}</div>`).join('')}</div>`:''}
+  ${[...g.values()].map(L=>`<div class="card"><h2>${punto(L[0].color)}${esc(L[0].color)}</h2>${L.map(f=>`<div style="border-top:1px solid var(--linea);padding:10px 0"><div style="display:flex;align-items:center;gap:8px"><button class="g" style="flex:1;text-align:left;padding:4px 0;min-height:44px" data-a="filEdita" data-v="${esc(f.id)}"><b>${esc(f.tono||f.color)}</b><br><span class="peq">${esc([f.marca,f.material].filter(Boolean).join(', '))||'Editar'}${f.notas?', '+esc(f.notas):''}</span></button><span class="peq">Nuevos</span><span class="mm"><button data-a="filMenos" data-v="${esc(f.id)}" aria-label="Quitar uno nuevo">−</button><span>${f.nuevos}</span><button data-a="filMas" data-v="${esc(f.id)}" aria-label="Agregar uno nuevo">+</button></span></div>
+  ${f.abiertos.map((n,i)=>`<div class="niv" role="group" aria-label="Bobina abierta">${NIVEL.map(x=>`<button class="${x===n?'on':''}" aria-pressed="${x===n}" data-a="filNivel" data-v="${esc(f.id)}" data-i="${i}" data-n="${x}">${x}</button>`).join('')}<button data-a="filFin" data-v="${esc(f.id)}" data-i="${i}" class="mal">Se acabó</button></div>`).join('')}
+  ${f.nuevos?`<button class="chip" data-a="filAbrir" data-v="${esc(f.id)}">Abrir una nueva</button>`:f.abiertos.length?'':'<span class="mal">Sin bobinas</span>'}</div>`).join('')}</div>`).join('')||'<div class="vacio">Agrega tus bobinas por color, tono y marca.</div>'}`},
 productos(){
   return`<div class="card">${prods.map(p=>`<button class="fila" data-a="editar" data-v="${esc(p.id)}">${imagen(p.id,p.nombre,'mini')}<span class="g"><b>${esc(p.nombre)}</b> ${p.activo?'':'<span class="peq">(oculto)</span>'}<br><span class="peq">${p.color?punto(p.color)+esc(p.color)+', ':''}${stockTxt(p.stock)}</span></span><b>${$$(p.precio)}</b></button>`).join('')||'<p class="peq">Sin productos todavía.</p>'}</div>`},
 clientes(){
-  const pend=new Map(clientes.map(c=>[c.tel,{...c}]));
-  ops.forEach(o=>{if(o.tipo==='cliente'){const a=pend.get(o.tel)||{tel:o.tel,compras:0,total:0};pend.set(o.tel,{...a,nombre:o.nombre||a.nombre,acepta:o.acepta})}if(o.tipo==='baja'&&pend.has(o.tel))pend.get(o.tel).acepta=false});
-  const L=[...pend.values()].sort((a,b)=>b.acepta-a.acepta||(a.nombre||'').localeCompare(b.nombre||''));
+  const L=cartera().sort((a,b)=>b.acepta-a.acepta||(a.nombre||'').localeCompare(b.nombre||''));
   return`<div class="card"><h2>Mensaje de novedades</h2><textarea class="in" id="novedad" rows="4" aria-label="Mensaje" placeholder="Hola {nombre}, ya tenemos modelos nuevos…">${esc(novedad)}</textarea><p class="peq">{nombre} se cambia solo. Se manda uno por uno, y solo a quien aceptó recibirlos.</p></div>
   <div class="card"><h2>${L.length} ${L.length===1?'cliente':'clientes'}</h2>${L.map(c=>`<div class="fila"><span class="g"><b>${esc(c.nombre||c.tel)}</b><br><span class="peq">${esc(c.tel)}${c.compras?`, ${c.compras} ${c.compras===1?'compra':'compras'}, ${$$(c.total)}`:''}</span></span>${c.acepta?`<button class="btn l" data-a="baja" data-v="${esc(c.tel)}" aria-label="Dar de baja de novedades">Baja</button><button class="btn ${enviados[c.tel]?'l':''}" data-a="nov" data-v="${esc(c.tel)}" data-n="${esc(c.nombre||'')}">${enviados[c.tel]?'Abierto':'Enviar'}</button>`:'<span class="peq">Sin novedades</span>'}</div>`).join('')||'<p class="peq">Se agregan solos cuando mandas un ticket por WhatsApp.</p>'}</div>`},
 ajustes(){
@@ -204,6 +252,7 @@ ajustes(){
   <div class="card"><h2>Ticket</h2><label>Nombre del negocio<input class="in" id="c_neg" value="${esc(cfg.negocio)}"></label>
   <label>Link de tu catálogo<input class="in" id="c_cat" type="url" value="${esc(cfg.catalogo)}" placeholder="https://wa.me/c/52…"></label>
   <label class="chk"><input type="checkbox" id="c_biz" ${cfg.business?'checked':''}>Abrir con WhatsApp Business (Android)</label>
+  <label class="chk"><input type="checkbox" id="c_otro" ${cfg.otro?'checked':''}>Los WhatsApp los manda el otro celular</label>
   <label>Despedida<input class="in" id="c_gra" value="${esc(cfg.gracias)}"></label></div>
   <button class="btn f w" data-a="guardarCfg">Guardar ajustes</button>
   <button class="btn l w" data-a="csv">Descargar ventas de este celular</button>`}
@@ -215,6 +264,91 @@ function lista(){
   $('#lista').innerHTML=[...g.values()].map(L=>{const p=L[0],f=L.find(x=>fotos[x.id])||p,n=cuenta.filter(l=>L.some(x=>x.id===l.pid)).reduce((a,l)=>a+l.cant,0),st=L.some(x=>x.stock==null)?null:L.reduce((a,x)=>a+Math.max(0,x.stock),0),pr=L.map(x=>x.precio),mn=Math.min(...pr);
     return`<button class="prod" data-a="tocar" data-v="${esc(L.map(x=>x.id).join(','))}">${imagen(f.id,p.nombre)}${n?`<span class="cuenta">${n}</span>`:''}<span class="t"><b>${esc(p.nombre)}</b><span class="peq">${L.length>1?L.map(x=>punto(x.color)).join('')+L.length+' colores':p.color?punto(p.color)+esc(p.color):''}</span><span class="peq">${st==null?'':stockTxt(st)}</span><span>${combosDe(p.combos).map(c=>`<span class="combo">${c.q} x ${$$(c.p)}</span>`).join('')}</span><span class="precio">${Math.max(...pr)>mn?'Desde ':''}${$$(mn)}</span></span></button>`}).join('')||'<p class="vacio" style="grid-column:1/-1">No encontré nada con esa búsqueda.</p>';
 }
+
+function cartera(){
+  const m=new Map(clientes.map(c=>[c.tel,{...c}]));
+  ops.forEach(o=>{const c=o.tipo==='cliente'?o:o.tipo==='pedido'&&o.p.tel?{tel:o.p.tel,nombre:o.p.cliente,acepta:o.p.acepta}:0;
+    if(c){const a=m.get(c.tel)||{tel:c.tel,compras:0,total:0,acepta:false};m.set(c.tel,{...a,nombre:c.nombre||a.nombre,acepta:c.acepta??a.acepta})}
+    if(o.tipo==='baja'&&m.has(o.tel))m.get(o.tel).acepta=false});
+  return[...m.values()]}
+
+/* ---------- pedidos ---------- */
+const pagado=p=>r2(p.pagos.reduce((a,g)=>a+(g.anulado?0:g.monto),0)),saldo=p=>p.estado==='Cancelado'?0:r2(p.total-pagado(p));
+const ticketsPend=()=>todas().filter(v=>v.ticket==='Pendiente'&&v.cliente&&!v.cancelada),avisosPend=()=>pedidos.filter(p=>p.aviso==='Pendiente'&&p.tel);
+const fechaTxt=f=>f?new Date(f+'T12:00').toLocaleDateString('es-MX',{weekday:'short',day:'numeric',month:'short'}):'';
+function falta(p){if(!p.fechaEntrega)return'Sin fecha de entrega';const d=Math.round((new Date(p.fechaEntrega+'T12:00')-new Date(dia(Date.now())+'T12:00'))/864e5);const t=fechaTxt(p.fechaEntrega);
+  if(/^(Entregado|Cancelado)$/.test(p.estado))return t;return d<0?`<span class="mal">${t}, atrasado</span>`:d===0?`<span class="mal">${t}, es hoy</span>`:d===1?`<b>${t}, es mañana</b>`:`${t}, en ${d} días`}
+function porEnviar(){
+  const L=[...ticketsPend().map(v=>['ticket',v.uid,v.cliente.nombre||v.cliente.tel,'Ticket '+v.folio]),...avisosPend().map(p=>['pedido',p.uid,p.cliente||p.tel,`Pedido ${p.folio}: ${p.estado}`])];
+  return L.length?`<div class="card" style="border-left:8px solid var(--fosfo)"><h2>WhatsApp por enviar</h2>${L.map(([k,u,n,d])=>`<div class="fila"><span class="g"><b>${esc(n)}</b><br><span class="peq">${esc(d)}</span></span><button class="btn f" data-a="mandar" data-v="${esc(u)}" data-k="${k}">Enviar</button></div>`).join('')}</div>`:''}
+const SIG={Cotizado:['anticipo','Recibir anticipo'],'Por imprimir':['imprimir','Empezar impresión'],'En impresión':['listo','Ya está listo'],Listo:['entregar','Entregar']};
+function tarjeta(p){const s=saldo(p),g=SIG[p.estado];return`<div class="card ped ${p.estado==='En impresión'?'imp':p.estado==='Listo'?'lis':''}"><button style="width:100%;text-align:left;padding:0" data-a="pedVer" data-v="${esc(p.uid)}"><span style="display:flex;gap:8px;align-items:start;justify-content:space-between"><h3>${esc(p.cliente||p.tel||'Sin nombre')}</h3><span class="est">${esc(p.estado)}</span></span>
+  <span style="display:block;margin:5px 0">${p.items.map(i=>`${i.cant} x ${esc(i.nombre)} ${punto(i.color)}${esc(i.color)}`).join('<br>')}</span><span class="peq">${falta(p)}${p.entrega?', '+esc(p.entrega):''}${p.horas?`, ${p.horas} h`:''}</span>
+  <span class="tot" style="margin-top:4px"><span>Total ${$$(p.total)}</span><span class="${s>0?'mal':'bien'}">${p.estado==='Cancelado'?'':s>0?'Debe '+$$(s):'Pagado'}</span></span></button>${g?`<div class="acc"><button class="btn" data-a="${g[0]}" data-v="${esc(p.uid)}">${g[1]}</button></div>`:''}</div>`}
+const elPed=u=>pedidos.find(p=>p.uid===u);
+function vPedido(p){
+  const g=SIG[p.estado];
+  abre('Pedido '+p.folio,`<p style="margin:0"><span class="est">${esc(p.estado)}</span> ${falta(p)}</p><p><b>${esc(p.cliente||'Sin nombre')}</b>${p.tel?'<br>'+esc(p.tel):''}${p.entrega||p.lugar?'<br>'+esc([p.entrega,p.lugar].filter(Boolean).join(': ')):''}</p>
+  ${p.items.map(i=>`<div class="fila"><span class="g">${i.cant} x ${esc(i.nombre)} ${punto(i.color)}${esc(i.color)}</span><b>${$$(i.precio*i.cant)}</b></div>`).join('')}${p.detalles?`<p style="white-space:pre-wrap">${esc(p.detalles)}</p>`:''}
+  ${p.envio?`<div class="tot"><span>Envío</span><span>${$$(p.envio)}</span></div>`:''}${p.descuento?`<div class="tot bien"><span>Descuento</span><span>${$$(-p.descuento)}</span></div>`:''}<div class="tot T"><span>Total</span><span>${$$(p.total)}</span></div>
+  ${p.pagos.map(x=>`<div class="fila"><span class="g">${esc(x.concepto)}, ${esc(x.pago)}<br><span class="peq">${new Date(x.fecha).toLocaleDateString('es-MX')}, ${esc(x.celular)}</span></span>${x.anulado?`<s>${$$(x.monto)}</s>`:`<b>${$$(x.monto)}</b><button class="x mal" data-a="pagoAnula" data-v="${esc(x.uid)}" data-p="${esc(p.uid)}" aria-label="Anular este pago">×</button>`}</div>`).join('')}
+  <div class="tot" style="font-weight:800"><span>${p.estado==='Cancelado'?'Se quedó pagado':'Falta por pagar'}</span><span>${$$(p.estado==='Cancelado'?pagado(p):saldo(p))}</span></div>
+  ${g?`<button class="btn f w" data-a="${g[0]}" data-v="${esc(p.uid)}">${g[1]}</button>`:''}
+  ${p.estado!=='Cancelado'&&saldo(p)>0&&p.estado!=='Cotizado'?`<button class="btn l w" data-a="abono" data-v="${esc(p.uid)}">Registrar otro pago</button>`:''}
+  ${p.tel?`<button class="btn l w" data-a="mandar" data-v="${esc(p.uid)}" data-k="pedido">Enviar WhatsApp del pedido</button>`:''}
+  <button class="btn l w" data-a="pedEdita" data-v="${esc(p.uid)}">Editar pedido</button>
+  <label>Cambiar estado a mano<select class="in" id="p_est" data-u="${esc(p.uid)}">${['Cotizado','Por imprimir','En impresión','Listo','Entregado',...(p.estado==='Cancelado'?['Cancelado']:[])].map(e=>`<option ${e===p.estado?'selected':''}>${e}</option>`).join('')}</select></label>
+  ${/^(Entregado|Cancelado)$/.test(p.estado)?'':`<button class="btn r w" data-a="pedCancela" data-v="${esc(p.uid)}">Cancelar pedido</button>`}`,'pedver')}
+const totEd=()=>r2(Math.max(0,ed.items.reduce((a,i)=>a+num(i.precio)*(parseInt(i.cant,10)||0),0)+num(ed.envio)-num(ed.descuento)));
+function leeEd(){if(!$('#d_cli'))return;
+  ed.items=ed.items.map((x,i)=>({nombre:$('#i_nom'+i).value,color:$('#i_col'+i).value,cant:$('#i_can'+i).value,precio:$('#i_pre'+i).value}));
+  for(const[k,id]of Object.entries({cliente:'d_cli',tel:'d_tel',detalles:'d_det',envio:'d_env',descuento:'d_des',fechaEntrega:'d_fec',entrega:'d_ent',lugar:'d_lug',horas:'d_hor'}))ed[k]=$('#'+id).value;
+  ed.acepta=$('#d_ace').checked;if($('#d_ant')){ed.anticipo=$('#d_ant').value;ed.pagoAnt=$('#d_pag').value}}
+const opc=(L,v)=>L.map(x=>`<option ${x===v?'selected':''}>${x}</option>`).join(''),PAGOS=['Efectivo','Transferencia','Tarjeta'];
+function vEditaPed(){
+  const n=!ed.uid;
+  abre(n?'Pedido nuevo':'Editar pedido',`<label>WhatsApp del cliente<input class="in" id="d_tel" type="tel" inputmode="tel" placeholder="10 dígitos" value="${esc(ed.tel)}"></label><label>Nombre<input class="in" id="d_cli" value="${esc(ed.cliente)}"></label>
+  <label class="chk"><input type="checkbox" id="d_ace" ${ed.acepta?'checked':''}>Me dio permiso de mandarle novedades</label>
+  <h2 style="font-size:17px;margin:14px 0 0">Qué va a llevar</h2>${ed.items.map((x,i)=>`<div class="art"><div style="display:flex;gap:6px;align-items:center"><input class="in" id="i_nom${i}" list="lprod" placeholder="Modelo" aria-label="Modelo" value="${esc(x.nombre)}" style="margin:0">${ed.items.length>1?`<button class="x mal" data-a="edQuita" data-v="${i}" aria-label="Quitar artículo" style="margin:0">×</button>`:''}</div><div class="tri"><input class="in" id="i_col${i}" placeholder="Color" aria-label="Color" value="${esc(x.color)}"><input class="in" id="i_can${i}" inputmode="numeric" placeholder="Piezas" aria-label="Piezas" value="${esc(x.cant)}"><input class="in" id="i_pre${i}" inputmode="decimal" placeholder="$ c/u" aria-label="Precio por pieza" value="${esc(x.precio)}"></div></div>`).join('')}
+  <datalist id="lprod">${[...new Set(prods.map(p=>p.nombre))].map(x=>`<option value="${esc(x)}">`).join('')}</datalist><button class="btn l w" data-a="edMas">Agregar otro artículo</button>
+  <label>Detalles: placas, nombre, etc. (se incluyen en el WhatsApp)<textarea class="in" id="d_det" rows="2" maxlength="290">${esc(ed.detalles)}</textarea></label>
+  <div class="dos"><label>Fecha de entrega<input class="in" id="d_fec" type="date" value="${esc(ed.fechaEntrega)}"></label><label>Entrega<select class="in" id="d_ent">${opc(['Bazar','Envío','En persona'],ed.entrega)}</select></label></div>
+  <label>Lugar o dirección (opcional)<input class="in" id="d_lug" value="${esc(ed.lugar)}"></label>
+  <div class="tri"><label>Cobro de envío<input class="in" id="d_env" inputmode="decimal" value="${esc(ed.envio||'')}"></label><label>Descuento $<input class="in" id="d_des" inputmode="decimal" value="${esc(ed.descuento||'')}"></label><label>Horas imp.<input class="in" id="d_hor" inputmode="decimal" value="${esc(ed.horas||'')}"></label></div>
+  ${n?`<div class="dos"><label>Anticipo que deja<input class="in" id="d_ant" inputmode="decimal" value="${esc(ed.anticipo||'')}" placeholder="0"></label><label>Cómo lo paga<select class="in" id="d_pag">${opc(PAGOS,ed.pagoAnt)}</select></label></div>`:''}
+  <div id="d_tot" style="margin-top:10px"></div><button class="btn f w" data-a="pedGuarda">Guardar pedido</button>`,'ped');totalEd()}
+function totalEd(){const e=$('#d_tot');if(!e)return;leeEd();const t=totEd(),a=num(ed.anticipo);e.innerHTML=`<div class="tot T"><span>Total</span><span>${$$(t)}</span></div>${!ed.uid&&a?`<div class="tot"><span>Le faltaría pagar</span><span>${$$(t-a)}</span></div>`:''}`}
+const nuevoPago=(monto,pago,concepto)=>({uid:uid(),fecha:new Date().toISOString(),monto,pago,concepto});
+function vCobro(p,modo){const s=saldo(p),T={anticipo:['Recibir anticipo','Guardar anticipo'],abono:['Registrar pago','Guardar pago'],entregar:['Entregar pedido','Cobrar y entregar']}[modo];
+  abre(T[0],`<div class="tot"><span>Total</span><span>${$$(p.total)}</span></div><div class="tot T"><span>Falta</span><span>${$$(s)}</span></div><label>Cuánto te paga<input class="in" id="g_mon" inputmode="decimal" value="${modo==='entregar'?s:''}"></label><label>Forma de pago<select class="in" id="g_pag">${opc(PAGOS)}</select></label><button class="btn f w" data-a="cobroOk" data-v="${esc(p.uid)}" data-m="${modo}">${T[1]}</button>${modo==='anticipo'?`<button class="btn l w" data-a="cobroOk" data-v="${esc(p.uid)}" data-m="sin">Pasar a impresión sin anticipo</button>`:''}`,'cobro')}
+/* Tras cada cambio importante ofrece avisarle al cliente. */
+function vAviso(uidp,t){const p=elPed(uidp);if(!p.tel){cierra();return toast(t)}
+  const env=`<button class="btn ${cfg.otro?'l':'f'} w" data-a="mandar" data-v="${esc(uidp)}" data-k="pedido">Enviar WhatsApp ahora</button>`,otro=`<button class="btn ${cfg.otro?'f':'l'} w" data-a="dejar" data-v="${esc(uidp)}" data-k="pedido">Dejarlo para el otro celular</button>`;
+  abre(t,`<p>¿Avisarle a <b>${esc(p.cliente||p.tel)}</b>?</p><div class="art" style="white-space:pre-wrap;font-size:14.5px">${esc(textoPedido(p))}</div>${cfg.otro?otro+env:env+otro}<button class="btn l w" data-a="cerrar">No avisar</button>`,'aviso')}
+const nomCli=p=>p.cliente?' '+p.cliente.split(/\s+/)[0]:'';
+function textoPedido(p){
+  const s=saldo(p),ent=[p.entrega,fechaTxt(p.fechaEntrega),p.lugar].filter(Boolean).join(', '),arts=p.items.map(i=>`${i.cant} x ${i.nombre}${i.color?' '+i.color:''}`);
+  const cab={Cotizado:`Hola${nomCli(p)}, esta es la cotización de tu pedido:`,'Por imprimir':`Hola${nomCli(p)}, tu pedido quedó registrado:`,'En impresión':`Hola${nomCli(p)}, ¡tu pedido ya entró a impresión!`,Listo:`Hola${nomCli(p)}, ¡tu pedido ya está listo!`,Entregado:`Hola${nomCli(p)}, tu pedido fue entregado.`,Cancelado:`Hola${nomCli(p)}, tu pedido quedó cancelado.`}[p.estado];
+  const L=[`*${cfg.negocio}*`,cab,'',`Pedido ${p.folio}`];
+  if(p.estado==='Cotizado'||p.estado==='Por imprimir'||p.estado==='Entregado')L.push(...p.items.map((i,j)=>`${arts[j]}: ${$$(i.precio*i.cant)}`));else L.push(...arts);
+  if(p.detalles)L.push(p.detalles);
+  if(p.estado!=='Cancelado'){L.push('');if(p.envio)L.push(`Envío: ${$$(p.envio)}`);if(p.descuento)L.push(`Descuento: ${$$(-p.descuento)}`);L.push(`*Total: ${$$(p.total)}*`);if(pagado(p))L.push(`Pagado: ${$$(pagado(p))}`);L.push(s>0?`Falta por pagar: ${$$(s)}`:'Pagado completo');if(ent&&p.estado!=='Entregado')L.push(`Entrega: ${ent}`)}
+  if(p.estado==='Entregado'){L.push('',cfg.gracias);if(cfg.catalogo)L.push(`Mira mi catálogo: ${cfg.catalogo}`)}
+  return L.join('\n')}
+
+/* ---------- filamento ---------- */
+const NIVEL=['Lleno','3/4','1/2','Por acabarse'],nomFil=f=>[f.color,f.tono,f.marca].filter(Boolean).join(' ');
+/* Avisa si lo abierto está por acabarse (o no hay) y queda 1 de repuesto o ninguno. */
+function alerta(f){const mejorA=Math.min(...f.abiertos.map(a=>{const i=NIVEL.indexOf(a);return i<0?0:i}),4);
+  if(mejorA===4)return f.nuevos===0?'ya no hay':f.nuevos===1?'solo queda 1 nuevo':'';
+  if(mejorA===3)return f.nuevos===0?'se está acabando y no hay repuesto':f.nuevos===1?'se está acabando y solo queda 1 de repuesto':'';
+  return mejorA===2&&f.nuevos===0?'va a la mitad y no hay repuesto':''}
+async function cambiaFil(id,c){const f=fils.find(x=>x.id===id),antes=alerta(f);await encolar([{tipo:'filCambio',fid:id,...c}]);pinta();const d=fils.find(x=>x.id===id),a=alerta(d);if(a&&a!==antes)toast(`${nomFil(d)}: ${a}`,4500)}
+function vFil(f){const n=!f;f=f||{color:'',tono:'',marca:'',material:'PLA',nuevos:1,notas:''};const u=k=>[...new Set(fils.map(x=>x[k]).filter(Boolean))].map(x=>`<option value="${esc(x)}">`).join('');
+  abre(n?'Agregar filamento':'Editar filamento',`<div class="dos"><label>Color<input class="in" id="f_col" list="lc" value="${esc(f.color)}" placeholder="Negro"></label><label>Tono<input class="in" id="f_ton" list="lt" value="${esc(f.tono)}" placeholder="Mate"></label></div><div class="dos"><label>Marca<input class="in" id="f_mar" list="lm" value="${esc(f.marca)}"></label><label>Material<input class="in" id="f_mat" list="lma" value="${esc(f.material)}"></label></div>
+  <datalist id="lc">${u('color')}</datalist><datalist id="lt">${u('tono')}</datalist><datalist id="lm">${u('marca')}</datalist><datalist id="lma"><option value="PLA"><option value="PETG"><option value="TPU"></datalist>
+  ${n?`<div class="dos"><label>Bobinas nuevas<input class="in" id="f_nue" inputmode="numeric" value="1"></label><label>¿Hay una abierta?<select class="in" id="f_abi"><option value="">No</option>${opc(NIVEL)}</select></label></div>`:''}
+  <label>Notas (opcional)<input class="in" id="f_not" value="${esc(f.notas)}"></label><button class="btn f w" data-a="filGuarda" data-v="${n?'':esc(f.id)}">Guardar filamento</button>${n?'':`<button class="btn r w" data-a="filBorra" data-v="${esc(f.id)}">Quitar de la lista</button>`}`,'fil')}
 
 /* ---------- ventanas ---------- */
 let modal='';
@@ -255,9 +389,9 @@ async function finalizar(){
   }catch(e){toast('No se guardó la venta: '+e.message,6000)}finally{guardando=false}
 }
 function vTicket(v,cam,hist){
-  abre(hist?v.folio:'Venta registrada',`${hist?v.items.map(i=>`<div class="fila"><span class="g">${i.cant} x ${esc(i.nombre)} ${esc(i.color)}</span><b>${$$(i.importe)}</b></div>`).join(''):''}${htmlTot(v)}${cam?`<div class="tot T"><span>Cambio</span><span>${$$(cam)}</span></div>`:''}
-  ${v.cancelada?'<p class="mal">Venta cancelada</p>':`<h2 style="font-size:17px;margin:16px 0 0">Ticket por WhatsApp</h2><label>WhatsApp del cliente<input class="in" id="t_tel" type="tel" inputmode="tel" placeholder="10 dígitos" value="${esc(v.cliente?.tel||'')}"></label><label>Nombre (opcional)<input class="in" id="t_nom" value="${esc(v.cliente?.nombre||'')}"></label>
-  <label class="chk"><input type="checkbox" id="t_ace" ${v.cliente?.acepta?'checked':''}>Me dio permiso de mandarle novedades</label><button class="btn f w" data-a="ticket" data-v="${v.uid}">Abrir WhatsApp con el ticket</button>${hist?`<button class="btn r w" data-a="cancelar" data-v="${v.uid}">Cancelar esta venta</button>`:''}`}
+  abre(hist?v.folio:'Venta registrada',`${hist&&v.items?v.items.map(i=>`<div class="fila"><span class="g">${i.cant} x ${esc(i.nombre)} ${esc(i.color)}</span><b>${$$(i.importe)}</b></div>`).join(''):''}${htmlTot(v)}${cam?`<div class="tot T"><span>Cambio</span><span>${$$(cam)}</span></div>`:''}
+  ${v.cancelada?'<p class="mal">Venta cancelada</p>':!v.items?'<p>Sincroniza para ver el detalle de este ticket.</p>':`<h2 style="font-size:17px;margin:16px 0 0">Ticket por WhatsApp</h2><label>WhatsApp del cliente<input class="in" id="t_tel" type="tel" inputmode="tel" placeholder="10 dígitos" value="${esc(v.cliente?.tel||'')}"></label><label>Nombre (opcional)<input class="in" id="t_nom" value="${esc(v.cliente?.nombre||'')}"></label>
+  <label class="chk"><input type="checkbox" id="t_ace" ${v.cliente?.acepta?'checked':''}>Me dio permiso de mandarle novedades</label><button class="btn ${cfg.otro?'l':'f'} w" data-a="ticket" data-v="${v.uid}">Enviar ticket por WhatsApp</button><button class="btn ${cfg.otro?'f':'l'} w" data-a="dejar" data-v="${v.uid}" data-k="ticket">Dejarlo para el otro celular</button>${hist?`<button class="btn r w" data-a="cancelar" data-v="${v.uid}">Cancelar esta venta</button>`:''}`}
   ${hist?'':'<button class="btn l w" data-a="cerrar">Nueva venta</button>'}`,'ticket');
 }
 /* En Android se puede pedir WhatsApp Business directo; si no está instalado, abre el link normal. */
@@ -317,8 +451,8 @@ async function aplicaRespuesta(j,nums){
   await tx(['ops','kv','fotos'],t=>{
     nums.forEach(o=>ya.has(o.id)&&t.objectStore('ops').delete(o.n));
     for(const k in j.fotos)if(fotos[k]){fotos[k].fid=j.fotos[k];t.objectStore('fotos').put(fotos[k])}
-    const K=t.objectStore('kv');K.put(j.productos,'base');K.put(j.clientes,'clientes');K.put(j.ventas,'remotas')});
-  base=j.productos;clientes=j.clientes;remotas=j.ventas;await recargarOps();
+    const K=t.objectStore('kv');K.put(j.productos,'base');K.put(j.clientes,'clientes');K.put(j.ventas,'remotas');if(j.pedidos){K.put(j.pedidos,'pedidos');K.put(j.filamentos,'filamentos')}});
+  base=j.productos;clientes=j.clientes;remotas=j.ventas;if(j.pedidos){pbase=j.pedidos;fbase=j.filamentos}cfg.srv=j.version||1;await recargarOps();
   if(j.errores.length)throw new Error('Quedó algo pendiente: '+j.errores[0]);
 }
 async function sync(callado){
@@ -327,19 +461,31 @@ async function sync(callado){
   sincronizando=true;if(!modal)pinta();
   try{
     let normales;
-    do{normales=ops.filter(o=>o.tipo!=='foto').slice(0,50);await aplicaRespuesta(await llama({ops:normales.map(({n,...o})=>o)}),normales)}while(normales.length===50);
+    const alAntes=new Set(fils.filter(alerta).map(f=>f.id));
+    /* Con el código viejo en la hoja, lo nuevo se queda guardado aquí en vez de perderse. */
+    if(cfg.srv<2)await aplicaRespuesta(await llama({ops:[]}),[]);
+    const NUEVO=/^(ticket|pedido|estado|aviso|pago|pagoAnular|filamento|filCambio)$/,vale=o=>cfg.srv>=2||!NUEVO.test(o.tipo);
+    do{normales=ops.filter(o=>o.tipo!=='foto'&&vale(o)).slice(0,50);await aplicaRespuesta(await llama({ops:normales.map(({n,...o})=>o)}),normales)}while(normales.length===50);
     for(const o of ops.filter(o=>o.tipo==='foto')){const{n,...x}=o;await aplicaRespuesta(await llama({ops:[x]}),[o])}
     cfg={...cfg,ultima:new Date().toISOString()};await kv('cfg',cfg);
     const subiendo=new Set(ops.filter(o=>o.tipo==='foto').map(o=>o.pid));
     let falla=0;
     for(const p of base)if(p.foto&&p.activo&&fotos[p.id]?.fid!==p.foto&&!subiendo.has(p.id)){
       try{const j=await llama({accion:'foto',id:p.foto}),f={pid:p.id,blob:de64(j.b64,j.tipo),fid:p.foto};await tx(['fotos'],t=>t.objectStore('fotos').put(f));fotos[p.id]=f;soltar(p.id)}catch{falla++}}
-    if(!callado)toast(falla?`Listo, pero faltaron ${falla} fotos`:'Listo, todo sincronizado');
+    const nuevas=fils.filter(f=>alerta(f)&&!alAntes.has(f.id));
+    if(cfg.srv<2)toast('Falta actualizar el código en tu hoja de Google. Pedidos y Filamento siguen guardados aquí.',6000);
+    else if(nuevas.length)toast(nuevas.map(f=>`${nomFil(f)}: ${alerta(f)}`).join('. '),6000);
+    else if(!callado)toast(falla?`Listo, pero faltaron ${falla} fotos`:'Listo, todo sincronizado');
   }catch(e){if(!callado)toast(e.message,6000)}
   finally{sincronizando=false;refresca()}
 }
 /* No redibuja mientras escribes o tienes una ventana abierta. */
 function refresca(){const a=document.activeElement;if(modal||a&&/INPUT|TEXTAREA/.test(a.tagName)){const b=$('#bsync');b.classList.toggle('pend',ops.length>0);b.textContent=ops.length?`Sincronizar (${ops.length})`:'Sincronizar'}else pinta()}
+
+function leeCliente(){const tel=telefono($('#t_tel').value);if(!tel){toast('Revisa el número, deben ser 10 dígitos');return null}return{tel,nombre:$('#t_nom').value.trim(),acepta:$('#t_ace').checked}}
+async function guardaTicket(v,c,estado){const l=ventas.find(s=>s.uid===v),n=l&&{...l,cliente:c,ticket:estado};await encolar([{tipo:'cliente',uid:v,...c,ticket:estado}],t=>n&&t.objectStore('ventas').put(n));if(l)Object.assign(l,n)}
+/* Si el número ya está en la cartera, llena el nombre y respeta su permiso. */
+function reconoce(tel,nom,ace){const c=cartera().find(x=>x.tel===telefono(tel));if(!c)return;if(!$(nom).value)$(nom).value=c.nombre||'';$(ace).checked=c.acepta}
 
 /* ---------- acciones ---------- */
 const DEMO=[['Caribe','Rojo',350,5,'','Portallaves'],['Caribe','Negro',350,3,'','Portallaves'],['Caribe','Blanco',350,0,'','Portallaves'],['Elevador 1/64','',35,20,'','Accesorios'],['Llavero','Azul',10,30,'3x25','Accesorios'],['Llavero','Verde',10,25,'3x25','Accesorios'],['Conos','Naranja',3,100,'4x10, 10x20','Accesorios']];
@@ -353,14 +499,60 @@ const A={
   pago(v){pago=v;vCuenta()},finalizar,vaciar(){if(confirm('¿Vaciar la cuenta?')){cuenta=[];desc='';recibido='';guardaCuenta();cierra()}},
   libre(){abre('Otro artículo','<p class="peq">Se suma a la cuenta y queda en la venta, pero no entra a tu inventario.</p><label>Qué es<input class="in" id="l_nom" placeholder="Artículo"></label><div class="dos"><label>Precio<input class="in" id="l_pre" inputmode="decimal"></label><label>Cantidad<input class="in" id="l_can" inputmode="numeric" value="1"></label></div><button class="btn f w" data-a="libreOk">Agregar a la cuenta</button>','libre');$('#l_nom').focus()},
   libreOk(){const p=num($('#l_pre').value),c=parseInt($('#l_can').value,10);if(!p||!(c>0))return toast('Pon el precio y la cantidad');cuenta.push({k:uid(),nombre:$('#l_nom').value.trim()||'Artículo',precio:p,cant:c});guardaCuenta();cierra()},
-  venta(v){const x=ventas.find(s=>s.uid===v);vTicket(x,0,true)},
-  async ticket(v){
-    const x=ventas.find(s=>s.uid===v),tel=telefono($('#t_tel').value);if(!tel)return toast('Revisa el número, deben ser 10 dígitos');
-    const c={tel,nombre:$('#t_nom').value.trim(),acepta:$('#t_ace').checked},txt=textoTicket(x);
-    wa(tel,txt);/* primero, para que el celular no bloquee la ventana */
-    const n={...x,cliente:c};await encolar([{tipo:'cliente',uid:v,...c}],t=>t.objectStore('ventas').put(n));Object.assign(x,n);refresca()},
-  async cancelar(v){const x=ventas.find(s=>s.uid===v);if(x.cancelada||!confirm(`¿Cancelar ${x.folio} por ${$$(x.total)}? Los productos regresan al inventario.`))return;
-    const n={...x,cancelada:true};await encolar([{tipo:'cancelacion',uid:v,items:x.items.map(i=>({pid:i.pid,cant:i.cant}))}],t=>t.objectStore('ventas').put(n));Object.assign(x,n);cierra();toast('Venta cancelada')},
+  venta(v){vTicket(todas().find(s=>s.uid===v),0,true)},
+  async ticket(v){const x=todas().find(s=>s.uid===v),c=leeCliente();if(!c)return;
+    wa(c.tel,textoTicket(x));/* primero, para que el celular no bloquee la ventana */
+    await guardaTicket(v,c,'Enviado');cierra()},
+  async dejar(v,e){
+    if(e.dataset.k==='pedido')await encolar([{tipo:'aviso',uid:v,estado:'Pendiente'}]);
+    else{const c=leeCliente();if(!c)return;await guardaTicket(v,c,'Pendiente')}
+    cierra();toast('Guardado. Al sincronizar, aparece en el otro celular.',3500);if(cfg.auto)sync(true)},
+  async mandar(v,e){
+    if(e.dataset.k==='pedido'){const p=elPed(v);wa(p.tel,textoPedido(p));if(p.aviso==='Pendiente')await encolar([{tipo:'aviso',uid:v,estado:'Enviado'}])}
+    else{const x=todas().find(s=>s.uid===v);if(!x.items)return toast('Primero sincroniza');wa(x.cliente.tel,textoTicket(x));await encolar([{tipo:'ticket',uid:v,estado:'Enviado'}])}
+    cierra()},
+  async cancelar(v){const x=todas().find(s=>s.uid===v);if(x.cancelada||!confirm(`¿Cancelar ${x.folio} por ${$$(x.total)}? Los productos regresan al inventario.`))return;
+    const l=ventas.find(s=>s.uid===v),n=l&&{...l,cancelada:true};await encolar([{tipo:'cancelacion',uid:v,items:x.items.map(i=>({pid:i.pid,cant:i.cant}))}],t=>n&&t.objectStore('ventas').put(n));if(l)l.cancelada=true;cierra();toast('Venta cancelada')},
+  verPed(v){verPed=v;pinta()},pedVer(v){vPedido(elPed(v))},
+  pedEdita(v){const p=elPed(v);ed=p?{...p,items:p.items.map(i=>({...i})),acepta:!!cartera().find(c=>c.tel===p.tel)?.acepta}:{uid:'',cliente:'',tel:'',items:[{nombre:'',color:'',cant:1,precio:''}],detalles:'',envio:'',descuento:'',fechaEntrega:'',entrega:'Bazar',lugar:'',horas:'',acepta:false,anticipo:'',pagoAnt:'Efectivo'};vEditaPed()},
+  edMas(){leeEd();ed.items.push({nombre:'',color:'',cant:1,precio:''});const y=$('.hoja').scrollTop;vEditaPed();$('.hoja').scrollTop=y},
+  edQuita(v){leeEd();ed.items.splice(+v,1);const y=$('.hoja').scrollTop;vEditaPed();$('.hoja').scrollTop=y},
+  async pedGuarda(){
+    if(guardando)return;leeEd();const items=ed.items.filter(i=>i.nombre.trim()).map(i=>({nombre:i.nombre.trim(),color:i.color.trim(),cant:parseInt(i.cant,10)||0,precio:num(i.precio)}));
+    if(!items.length||items.some(i=>i.cant<1))return toast('Pon al menos un artículo y sus piezas');
+    const tel=ed.tel.trim()?telefono(ed.tel):'';if(ed.tel.trim()&&!tel)return toast('Revisa el número, deben ser 10 dígitos');
+    if(!tel&&!ed.cliente.trim())return toast('Pon el nombre o el WhatsApp del cliente');
+    ed.items=items;const total=totEd(),ant=num(ed.anticipo),n=!ed.uid;if(n&&ant>total)return toast('El anticipo es mayor que el total');
+    guardando=true;try{
+      const p={uid:ed.uid||uid(),cliente:ed.cliente.trim(),tel,items,detalles:ed.detalles.trim(),total,descuento:num(ed.descuento),envio:num(ed.envio),fechaEntrega:ed.fechaEntrega,entrega:ed.entrega,lugar:ed.lugar.trim(),horas:num(ed.horas),acepta:ed.acepta};
+      if(!n){await encolar([{tipo:'pedido',p}]);cierra();return toast('Pedido guardado')}
+      const hoy=dia(Date.now()),k=cfg.pseqDia===hoy?cfg.pseq+1:1,pre=(sinAc(cfg.nombre||'cel').replace(/[^a-z0-9]/g,'').slice(0,4)||'cel').toUpperCase(),c2={...cfg,pseq:k,pseqDia:hoy};
+      Object.assign(p,{folio:`P-${pre}-${hoy.slice(5).replace('-','')}-${String(k).padStart(2,'0')}`,fecha:new Date().toISOString(),estado:ant?'Por imprimir':'Cotizado'});
+      await encolar([{tipo:'pedido',p},...(ant?[{tipo:'pago',uid:p.uid,g:nuevoPago(ant,ed.pagoAnt,'Anticipo')}]:[])],t=>t.objectStore('kv').put(c2,'cfg'));cfg=c2;verPed='Activos';pinta();vAviso(p.uid,'Pedido guardado')
+    }finally{guardando=false}},
+  anticipo(v){vCobro(elPed(v),'anticipo')},abono(v){vCobro(elPed(v),'abono')},
+  async imprimir(v){await encolar([{tipo:'estado',uid:v,estado:'En impresión'}]);pinta();vAviso(v,'En impresión')},
+  async listo(v){await encolar([{tipo:'estado',uid:v,estado:'Listo'}]);pinta();vAviso(v,'Pedido listo')},
+  async entregar(v){if(saldo(elPed(v))>0)return vCobro(elPed(v),'entregar');await encolar([{tipo:'estado',uid:v,estado:'Entregado'}]);pinta();vAviso(v,'Pedido entregado')},
+  async cobroOk(v,e){
+    if(guardando)return;const m=e.dataset.m,p=elPed(v),mon=m==='sin'?0:num($('#g_mon').value),s=saldo(p);
+    if(!mon&&m!=='sin'&&m!=='entregar')return toast('Pon cuánto te paga');if(mon>s)return toast('Es más de lo que falta por pagar');
+    if(m==='entregar'&&mon<s&&!confirm(`Quedará debiendo ${$$(s-mon)}. ¿Entregar de todos modos?`))return;
+    guardando=true;try{
+      const L=[],est=m==='entregar'?'Entregado':m==='abono'?'':'Por imprimir';
+      if(mon)L.push({tipo:'pago',uid:v,g:nuevoPago(mon,$('#g_pag').value,m==='anticipo'?'Anticipo':m==='abono'?'Abono':'Saldo')});if(est)L.push({tipo:'estado',uid:v,estado:est});
+      await encolar(L);pinta();if(m==='abono'){vPedido(elPed(v));toast('Pago guardado')}else vAviso(v,m==='entregar'?'Pedido entregado':'Pedido confirmado')}finally{guardando=false}},
+  async pagoAnula(v,e){if(!confirm('¿Anular este pago? Úsalo si lo capturaste mal.'))return;await encolar([{tipo:'pagoAnular',uid:e.dataset.p,gid:v}]);vPedido(elPed(e.dataset.p))},
+  pedCancela(v){const p=elPed(v),g=pagado(p);abre('Cancelar pedido',`<p>${g?`El cliente ya pagó <b>${$$(g)}</b>.`:'Este pedido no tiene pagos.'}</p>${g?`<button class="btn r w" data-a="cancelaOk" data-v="${esc(v)}" data-m="Efectivo">Cancelar y devolver en efectivo</button><button class="btn r w" data-a="cancelaOk" data-v="${esc(v)}" data-m="Transferencia">Cancelar y devolver por transferencia</button>`:''}<button class="btn r w" data-a="cancelaOk" data-v="${esc(v)}" data-m="">${g?'Cancelar sin devolver':'Cancelar pedido'}</button><button class="btn l w" data-a="pedVer" data-v="${esc(v)}">Regresar</button>`,'cancela')},
+  async cancelaOk(v,e){const g=pagado(elPed(v)),m=e.dataset.m;await encolar([...(m&&g?[{tipo:'pago',uid:v,g:nuevoPago(-g,m,'Devolución')}]:[]),{tipo:'estado',uid:v,estado:'Cancelado'}]);pinta();vAviso(v,'Pedido cancelado')},
+  filEdita(v){vFil(fils.find(f=>f.id===v))},filMas(v){return cambiaFil(v,{delta:1})},filMenos(v){if(fils.find(f=>f.id===v).nuevos>0)return cambiaFil(v,{delta:-1})},
+  filAbrir(v){return cambiaFil(v,{delta:-1,abiertos:[...fils.find(f=>f.id===v).abiertos,'Lleno']})},
+  filNivel(v,e){const a=[...fils.find(f=>f.id===v).abiertos];a[+e.dataset.i]=e.dataset.n;return cambiaFil(v,{abiertos:a})},
+  filFin(v,e){const f=fils.find(f=>f.id===v);if(!confirm(`¿Se acabó esta bobina de ${nomFil(f)}?`))return;const a=[...f.abiertos];a.splice(+e.dataset.i,1);return cambiaFil(v,{abiertos:a})},
+  async filGuarda(v){const f={id:v||'f_'+uid(),color:$('#f_col').value.trim(),tono:$('#f_ton').value.trim(),marca:$('#f_mar').value.trim(),material:$('#f_mat').value.trim(),notas:$('#f_not').value.trim()};if(!f.color)return toast('Pon el color');
+    if(!v){f.nuevos=Math.max(0,parseInt($('#f_nue').value,10)||0);f.abiertos=$('#f_abi').value?[$('#f_abi').value]:[]}
+    await encolar([{tipo:'filamento',f}]);cierra();toast('Filamento guardado')},
+  async filBorra(v){if(!confirm('¿Quitarlo de la lista?'))return;const{nuevos,abiertos,...f}=fils.find(x=>x.id===v);await encolar([{tipo:'filamento',f:{...f,activo:false}}]);cierra()},
   editar(v){vProducto(prods.find(p=>p.id===v))},copia(v){vProducto(prods.find(p=>p.id===v),true)},guardarProd,
   nov(v,e){const m=novedad.trim();if(!m)return toast('Primero escribe el mensaje de arriba');wa(v,m.replace(/ ?\{nombre\}/g,e.dataset.n?' '+e.dataset.n:'').trim());enviados[v]=1;pinta()},
   async baja(v){if(!confirm('¿Ya no mandarle novedades?'))return;await encolar([{tipo:'baja',tel:v}]);pinta()},
@@ -369,7 +561,7 @@ const A={
     if(con&&!/^https:\/\/script\.google\.com\/[\w\-/.]+\/exec#\w{20,}$/.test(con)&&!/^http:\/\/(localhost|127\.0\.0\.1):/.test(con))return toast('El código de conexión está incompleto. Cópialo completo de tu hoja.',5000);
     if(con&&!nombre)return toast('Ponle nombre a este celular');
     const cat=$('#c_cat').value.trim();if(cat&&!/^https:\/\//.test(cat))return toast('El link del catálogo debe empezar con https://');
-    const n={...cfg,nombre,conexion:con,auto:$('#c_auto').checked,business:$('#c_biz').checked,negocio:$('#c_neg').value.trim(),catalogo:cat,gracias:$('#c_gra').value.trim()};
+    const n={...cfg,nombre,conexion:con,auto:$('#c_auto').checked,business:$('#c_biz').checked,otro:$('#c_otro').checked,srv:con===cfg.conexion?cfg.srv:0,negocio:$('#c_neg').value.trim(),catalogo:cat,gracias:$('#c_gra').value.trim()};
     const quitar=con&&cfg.demo;if(quitar)n.demo=false;
     await tx(['kv','ops','ventas'],t=>{t.objectStore('kv').put(n,'cfg');if(quitar){t.objectStore('kv').put([],'base');t.objectStore('kv').put([],'cuenta');t.objectStore('ventas').clear();ops.forEach(o=>{const id=o.pid||o.p?.id||'demo_';if(id.startsWith('demo_'))t.objectStore('ops').delete(o.n)})}});
     if(quitar){base=[];ventas=[];cuenta=[]}cfg=n;await recargarOps();document.activeElement?.blur();pinta();toast('Ajustes guardados');if(con)sync()},
@@ -377,17 +569,20 @@ const A={
   csv(){const q=s=>'"'+String(s??'').replace(/^(?=[=+\-@])/,"'").replace(/"/g,'""')+'"',f=[['Folio','Fecha','Pago','Productos','Descuento','Total','Estado','Cliente','Telefono'].map(q).join(','),...ventas.map(v=>[q(v.folio),q(new Date(v.fecha).toLocaleString('es-MX')),q(v.pago),q(v.items.map(i=>`${i.cant} x ${i.nombre} ${i.color}`).join('; ')),v.descuento,v.total,q(v.cancelada?'CANCELADA':'OK'),q(v.cliente?.nombre),q(v.cliente?.tel)].join(','))].join('\r\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+f],{type:'text/csv'}));a.download='ventas-'+dia(Date.now())+'.csv';a.click()}
 };
-document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.a==='velo'){if(e.target===b&&modal!=='prod'&&modal!=='ticket')cierra();return}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.a==='velo'){if(e.target===b&&!['prod','ticket','ped','fil','aviso','cobro'].includes(modal))cierra();return}
   try{const r=A[b.dataset.a](b.dataset.v,b);r?.catch?.(x=>toast('Algo falló: '+x.message,6000))}catch(x){toast('Algo falló: '+x.message,6000)}});
-document.addEventListener('input',e=>{const t=e.target;if(t.id==='busca'){busca=t.value;lista()}else if(t.id==='desc'){desc=t.value;$('#tots').innerHTML=htmlTot(totales());cambio()}else if(t.id==='recibe'){recibido=t.value;cambio()}else if(t.id==='novedad')novedad=t.value});
-document.addEventListener('change',async e=>{if(e.target.id!=='e_foto'||!e.target.files[0])return;try{fotoNueva=await achicar(e.target.files[0]);$('#e_prev').innerHTML=`<img class="foto mini" src="${URL.createObjectURL(fotoNueva)}" alt="Foto elegida">`}catch{toast('No pude leer esa foto, prueba con otra')}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='busca'){busca=t.value;lista()}else if(t.id==='desc'){desc=t.value;$('#tots').innerHTML=htmlTot(totales());cambio()}else if(t.id==='recibe'){recibido=t.value;cambio()}else if(t.id==='novedad')novedad=t.value;else if(t.id==='t_tel')reconoce(t.value,'#t_nom','#t_ace');else if(modal==='ped'){if(t.id==='d_tel')reconoce(t.value,'#d_cli','#d_ace');totalEd()}});
+document.addEventListener('change',async e=>{const t=e.target;
+  if(t.id==='p_est'){await encolar([{tipo:'estado',uid:t.dataset.u,estado:t.value}]);pinta();return vPedido(elPed(t.dataset.u))}
+  if(/^i_nom/.test(t.id)){const p=prods.find(x=>sinAc(x.nombre)===sinAc(t.value.trim())),i=$('#i_pre'+t.id.slice(5));if(p&&!i.value){i.value=p.precio;totalEd()}return}
+  if(e.target.id!=='e_foto'||!e.target.files[0])return;try{fotoNueva=await achicar(e.target.files[0]);$('#e_prev').innerHTML=`<img class="foto mini" src="${URL.createObjectURL(fotoNueva)}" alt="Foto elegida">`}catch{toast('No pude leer esa foto, prueba con otra')}});
 /* Botón Atrás del celular: cierra la ventana o vuelve a Vender. */
 history.pushState(1,'');addEventListener('popstate',()=>{if(modal){cierra();history.pushState(1,'')}else if(tab!=='vender'){A.tab('vender');history.pushState(1,'')}else history.back()});
 const automatico=()=>{if(cfg.auto&&cfg.conexion&&navigator.onLine&&document.visibilityState==='visible')sync(true)};
 setInterval(automatico,300000);addEventListener('online',automatico);
 (async()=>{
   try{idb=await abrir();navigator.storage?.persist?.();
-    cfg={...cfg,...await leer('cfg')};base=await leer('base')||[];clientes=await leer('clientes')||[];remotas=await leer('remotas')||[];cuenta=await leer('cuenta')||[];ventas=await todo('ventas');
+    cfg={...cfg,...await leer('cfg')};base=await leer('base')||[];clientes=await leer('clientes')||[];remotas=await leer('remotas')||[];cuenta=await leer('cuenta')||[];pbase=await leer('pedidos')||[];fbase=await leer('filamentos')||[];ventas=await todo('ventas');
     (await todo('fotos')).forEach(f=>fotos[f.pid]=f);await recargarOps();cuenta=cuenta.filter(l=>!l.pid||prods.some(p=>p.id===l.pid));pinta();automatico();
   }catch(e){$('#m').innerHTML='<div class="vacio"><b>No se pudo abrir la app</b><p>Ábrela en una ventana normal, no en modo incógnito.</p></div>'}
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
