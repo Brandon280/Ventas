@@ -116,7 +116,7 @@ const leer=k=>new Promise((ok,no)=>{const r=idb.transaction('kv').objectStore('k
 const kv=(k,v)=>tx(['kv'],t=>t.objectStore('kv').put(v,k));
 
 /* ---------- estado ---------- */
-let cfg={nombre:'',conexion:'',negocio:'B3DVault',catalogo:'',gracias:'¡Gracias por tu compra!',auto:true,demo:false,seq:0,seqDia:'',ultima:''};
+let cfg={nombre:'',conexion:'',negocio:'B3DVault',catalogo:'',gracias:'¡Gracias por tu compra!',auto:true,business:true,demo:false,seq:0,seqDia:'',ultima:''};
 let base=[],clientes=[],remotas=[],ventas=[],ops=[],fotos={},urls={};
 let prods=[],tab='vender',busca='',cat='',cuenta=[],desc='',pago='Efectivo',recibido='',novedad='',enviados={},sincronizando=false;
 
@@ -203,6 +203,7 @@ ajustes(){
   <p class="peq">${cfg.ultima?'Última vez: '+new Date(cfg.ultima).toLocaleString('es-MX'):'Todavía no se ha sincronizado.'}</p></div>
   <div class="card"><h2>Ticket</h2><label>Nombre del negocio<input class="in" id="c_neg" value="${esc(cfg.negocio)}"></label>
   <label>Link de tu catálogo<input class="in" id="c_cat" type="url" value="${esc(cfg.catalogo)}" placeholder="https://wa.me/c/52…"></label>
+  <label class="chk"><input type="checkbox" id="c_biz" ${cfg.business?'checked':''}>Abrir con WhatsApp Business (Android)</label>
   <label>Despedida<input class="in" id="c_gra" value="${esc(cfg.gracias)}"></label></div>
   <button class="btn f w" data-a="guardarCfg">Guardar ajustes</button>
   <button class="btn l w" data-a="csv">Descargar ventas de este celular</button>`}
@@ -259,7 +260,11 @@ function vTicket(v,cam,hist){
   <label class="chk"><input type="checkbox" id="t_ace" ${v.cliente?.acepta?'checked':''}>Me dio permiso de mandarle novedades</label><button class="btn f w" data-a="ticket" data-v="${v.uid}">Abrir WhatsApp con el ticket</button>${hist?`<button class="btn r w" data-a="cancelar" data-v="${v.uid}">Cancelar esta venta</button>`:''}`}
   ${hist?'':'<button class="btn l w" data-a="cerrar">Nueva venta</button>'}`,'ticket');
 }
-const wa=(tel,txt)=>{const a=document.createElement('a');a.href=`https://wa.me/${tel}?text=${encodeURIComponent(txt)}`;a.target='_blank';a.rel='noopener';document.body.append(a);a.click();a.remove()};
+/* En Android se puede pedir WhatsApp Business directo; si no está instalado, abre el link normal. */
+const wa=(tel,txt)=>{const a=document.createElement('a'),t=encodeURIComponent(txt).replace(/'/g,'%27'),web=`https://wa.me/${tel}?text=${t}`;
+  if(cfg.business&&/Android/i.test(navigator.userAgent))a.href=`intent://send?phone=${tel}&text=${t}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent(web)};end`;
+  else{a.href=web;a.target='_blank';a.rel='noopener'}
+  document.body.append(a);a.click();a.remove()};
 const textoTicket=v=>[`*${cfg.negocio}*`,`Ticket ${v.folio}`,new Date(v.fecha).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'}),'',...v.items.map(i=>`${i.cant} x ${i.nombre}${i.color?' '+i.color:''}: ${$$(i.precio*i.cant)}`),'',...(v.combos?[`Combos: ${$$(-v.combos)}`]:[]),...(v.descuento?[`Descuento: ${$$(-v.descuento)}`]:[]),`*Total: ${$$(v.total)}*`,`Pago: ${v.pago}`,'',cfg.gracias,...(cfg.catalogo?[`Mira mi catálogo: ${cfg.catalogo}`]:[])].join('\n');
 function telefono(s){let d=String(s).replace(/\D/g,'');if(d.length===10)d='52'+d;else if(d.length===13&&d.startsWith('521'))d='52'+d.slice(3);return d.length>=11&&d.length<=15?d:''}
 let fotoNueva=null;
@@ -364,7 +369,7 @@ const A={
     if(con&&!/^https:\/\/script\.google\.com\/[\w\-/.]+\/exec#\w{20,}$/.test(con)&&!/^http:\/\/(localhost|127\.0\.0\.1):/.test(con))return toast('El código de conexión está incompleto. Cópialo completo de tu hoja.',5000);
     if(con&&!nombre)return toast('Ponle nombre a este celular');
     const cat=$('#c_cat').value.trim();if(cat&&!/^https:\/\//.test(cat))return toast('El link del catálogo debe empezar con https://');
-    const n={...cfg,nombre,conexion:con,auto:$('#c_auto').checked,negocio:$('#c_neg').value.trim(),catalogo:cat,gracias:$('#c_gra').value.trim()};
+    const n={...cfg,nombre,conexion:con,auto:$('#c_auto').checked,business:$('#c_biz').checked,negocio:$('#c_neg').value.trim(),catalogo:cat,gracias:$('#c_gra').value.trim()};
     const quitar=con&&cfg.demo;if(quitar)n.demo=false;
     await tx(['kv','ops','ventas'],t=>{t.objectStore('kv').put(n,'cfg');if(quitar){t.objectStore('kv').put([],'base');t.objectStore('kv').put([],'cuenta');t.objectStore('ventas').clear();ops.forEach(o=>{const id=o.pid||o.p?.id||'demo_';if(id.startsWith('demo_'))t.objectStore('ops').delete(o.n)})}});
     if(quitar){base=[];ventas=[];cuenta=[]}cfg=n;await recargarOps();document.activeElement?.blur();pinta();toast('Ajustes guardados');if(con)sync()},
